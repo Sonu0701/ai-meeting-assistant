@@ -1,0 +1,86 @@
+import whisper
+import os
+import requests
+from pydub import AudioSegment
+
+SARVAM_PIECE_SECONDS = 25
+SARVAM_STT_TRANSLATE_URL = "https://api.sarvam.ai/speech-to-text-translate"
+
+def _sarvam_key():   return os.getenv("SARVAM_API_KEY", "")
+def _sarvam_model(): return os.getenv("SARVAM_STT_MODEL", "saaras:v2.5")
+def _whisper_model(): return os.getenv("WHISPER_MODEL", "small")
+
+_model = None
+
+def load_model():
+    global _model
+    if _model is None:
+        name = _whisper_model()
+        print(f"Loading Whisper model: {name} ...")
+        _model = whisper.load_model(name)
+        print("Whisper model loaded.")
+    return _model
+
+def transcribe_chunk_whisper(chunk_path: str) -> str:
+    model = load_model()
+    result = model.transcribe(chunk_path, task="transcribe")
+    return result["text"]
+
+def _send_to_sarvam(piece_path: str) -> str:
+    headers = {"api-subscription-key": _sarvam_key()}
+    with open(piece_path, "rb") as f:
+        files = {"file": (os.path.basename(piece_path), f, "audio/wav")}
+        data = {"model": _sarvam_model(), "with_diarization": "false"}
+        response = requests.post(
+            SARVAM_STT_TRANSLATE_URL,
+            headers=headers,
+            files=files,
+            data=data,
+            timeout=120,
+        )
+    if not response.ok:
+        print(f"\n❌ Sarvam returned {response.status_code}: {response.text}\n")
+        response.raise_for_status()
+    return response.json().get("transcript", "")
+
+def transcribe_chunk_sarvam(chunk_path: str) -> str:
+    key = _sarvam_key()
+    if not key:
+        raise RuntimeError("SARVAM_API_KEY is not set in environment / .env")
+    audio = AudioSegment.from_wav(chunk_path)
+    piece_ms = SARVAM_PIECE_SECONDS * 1000
+    full_text = ""
+    total_pieces = (len(audio) + piece_ms - 1) // piece_ms
+    for i, start in enumerate(range(0, len(audio), piece_ms)):
+        piece = audio[start: start + piece_ms]
+        piece_path = f"{chunk_path}_sv_{i}.wav"
+        piece.export(piece_path, format="wav")
+        try:
+            print(f"  → Sarvam piece {i + 1}/{total_pieces} ...")
+            full_text += _send_to_sarvam(piece_path) + " "
+        finally:
+            if os.path.exists(piece_path):
+                os.remove(piece_path)
+    return full_text.strip()
+
+def transcribe_chunk(chunk_path: str, language: str = "english") -> str:
+    if language.lower() == "hinglish":
+        return transcribe_chunk_sarvam(chunk_path)
+    return transcribe_chunk_whisper(chunk_path)
+
+def transcribe_all(chunks: list, language: str = "english") -> str:
+    full_transcript = ""
+    engine = "Sarvam AI" if language.lower() == "hinglish" else "Whisper"
+    print(f"Using {engine} for transcription.")
+    for i, chunk in enumerate(chunks):
+        print(f"Transcribing chunk {i + 1}/{len(chunks)}...")
+        text = transcribe_chunk(chunk, language=language)
+        full_transcript += text + " "
+        try:
+            if os.path.exists(chunk):
+                os.remove(chunk)
+                print(f"  ✓ Cleaned up {os.path.basename(chunk)}")
+        except OSError:
+            pass
+    print("Transcription complete.")
+    return full_transcript.strip()
