@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🎬 AI Meeting Assistant
+# 🎬 MeetMind — AI Meeting Intelligence Assistant
 
 **Turn any meeting recording or YouTube video into a transcript, summary, and a chatbot you can talk to — powered by Whisper, Sarvam AI, and Mistral.**
 
